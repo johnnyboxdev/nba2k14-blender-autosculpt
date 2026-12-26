@@ -18,7 +18,7 @@ from . import operators, ui_panel
 bl_info = {
     "name": "NBA 2K14 Auto-Sculpt",
     "author": "johnnyboxdev",
-    "version": (1, 0, 0),
+    "version": (1, 0, 1),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > 2K14 Sculpt",
     "description": "AI single-photo 3D cyberface sculpting, UV auto-align, hair tuck & safe .OBJ export for NBA 2K14",

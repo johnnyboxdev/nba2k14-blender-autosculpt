@@ -305,8 +305,42 @@ def set_shape_keys_from_deltas(
             kb.value = float(defaults[sk_name])
         created.append(sk_name)
 
+    # Select AI_Full (not Basis!) and enable Shape Key Edit Mode so Edit/Sculpt mode
+    # immediately shows and edits the sculpted head instead of reverting to Basis!
+    key_blocks = mesh.shape_keys.key_blocks
+    ai_full_idx = key_blocks.find("AI_Full")
+    if ai_full_idx >= 0:
+        obj.active_shape_key_index = ai_full_idx
+    elif len(key_blocks) > 1:
+        obj.active_shape_key_index = len(key_blocks) - 1
+    obj.use_shape_key_edit_mode = True
+
     mesh.update()
     return created
+
+
+def bake_shape_keys_to_mesh(obj: bpy.types.Object) -> int:
+    """
+    Permanently bake all active Shape Keys (overall likeness, regional sliders, hair tuck)
+    into the mesh vertices so Edit Mode, Sculpt Mode, and UV Editing work directly on the
+    sculpted head without reverting to Basis. Preserves exact vertex count and UVs.
+    """
+    mesh = obj.data
+    if mesh.shape_keys is None or not mesh.shape_keys.key_blocks:
+        return 0
+    baked = obj.shape_key_add(name="__NBA2K14_Baked__", from_mix=True)
+    n = len(mesh.vertices)
+    coords = np.empty(n * 3, dtype=np.float32)
+    baked.data.foreach_get("co", coords)
+
+    basis = mesh.shape_keys.key_blocks[0]
+    basis.data.foreach_set("co", coords)
+    for kb in list(reversed(mesh.shape_keys.key_blocks)):
+        obj.shape_key_remove(kb)
+
+    mesh.vertices.foreach_set("co", coords)
+    mesh.update()
+    return n
 
 
 def toggle_part_visibility_edit_hide(

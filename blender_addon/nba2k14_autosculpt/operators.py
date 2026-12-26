@@ -14,6 +14,7 @@ import numpy as np
 
 from .mesh_utils import (
     assign_texture_to_face_skin,
+    bake_shape_keys_to_mesh,
     build_uv_landmark_dict,
     classify_2k14_parts,
     ensure_uv_backup,
@@ -268,6 +269,29 @@ class NBA2K14_OT_reset_sculpt(bpy.types.Operator):
                 kb.value = 0.0
         obj.data.update()
         self.report({"INFO"}, "Reset all AI Shape Keys to 0.0.")
+        return {"FINISHED"}
+
+
+class NBA2K14_OT_bake_sculpt(bpy.types.Operator):
+    bl_idname = "nba2k14.bake_sculpt"
+    bl_label = "Apply / Bake Sculpt to Mesh"
+    bl_description = (
+        "Permanently apply all active AI Shape Key sliders into the mesh so Edit Mode, "
+        "Sculpt Mode, and UV Editing work directly on the sculpted head without reverting to Basis"
+    )
+
+    def execute(self, context):
+        obj = _active_mesh_object(context)
+        if obj is None or obj.data.shape_keys is None:
+            self.report({"WARNING"}, "No active Shape Keys to apply.")
+            return {"CANCELLED"}
+        if obj.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        n = bake_shape_keys_to_mesh(obj)
+        self.report(
+            {"INFO"},
+            f"Baked sculpt permanently into {obj.name} ({n:,} verts)! You can now Edit or Sculpt freely.",
+        )
         return {"FINISHED"}
 
 
@@ -544,6 +568,7 @@ CLASSES = (
     NBA2K14_OT_import_hihead,
     NBA2K14_OT_auto_sculpt,
     NBA2K14_OT_reset_sculpt,
+    NBA2K14_OT_bake_sculpt,
     NBA2K14_OT_auto_align_uv,
     NBA2K14_OT_reset_uv,
     NBA2K14_OT_select_face_skin,

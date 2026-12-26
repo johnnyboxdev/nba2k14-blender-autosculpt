@@ -93,6 +93,15 @@ class NBA2K14_PT_main_panel(bpy.types.Panel):
                     if key_name in kbs:
                         box_k.prop(kbs[key_name], "value", text=nice_label, slider=True)
 
+                box_k.separator(factor=0.5)
+                bake_row = box_k.row()
+                bake_row.scale_y = 1.2
+                bake_row.operator(
+                    "nba2k14.bake_sculpt",
+                    text="Apply / Bake Sculpt to Mesh (for Edit/Sculpt)",
+                    icon="CHECKMARK",
+                )
+
         # --- 4. 1-Click Auto UV Align ---
         box_u = layout.box()
         box_u.label(text="4. Auto-Align Face_Skin UVs", icon="UV")
