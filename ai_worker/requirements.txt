@@ -1,0 +1,10 @@
+# Core 3D facial landmark detection (478 canonical 3D landmarks)
+mediapipe>=0.10.14
+pillow>=10.0.0
+numpy>=1.26.0
+
+# Optional high-accuracy monocular 3D depth relief (Depth Anything V2 on RTX GPU)
+# Setup_AI_Worker.bat installs PyTorch with CUDA automatically for NVIDIA GPUs!
+transformers>=4.44.0
+accelerate>=0.33.0
+safetensors>=0.4.3

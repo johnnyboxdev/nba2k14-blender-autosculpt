@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+
+id = "nba2k14_autosculpt"
+version = "1.0.0"
+name = "NBA 2K14 Auto-Sculpt"
+tagline = "AI single-photo 3D cyberface sculpting, UV auto-align, hair tuck & safe .OBJ export for NBA 2K14"
+maintainer = "johnnyboxdev"
+type = "add-on"
+
+blender_version_min = "4.2.0"
+license = ["SPDX:MIT"]
+tags = ["Mesh", "Sculpt", "UV", "Import-Export"]
+
+[permissions]
+files = "Read target photos, UV textures, and import/export NBA 2K14 .OBJ meshes"
