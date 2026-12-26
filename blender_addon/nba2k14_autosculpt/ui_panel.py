@@ -79,7 +79,9 @@ class NBA2K14_PT_main_panel(bpy.types.Panel):
 
                 if "AI_Full" in kbs:
                     box_k.prop(kbs["AI_Full"], "value", text="Overall AI Likeness", slider=True)
-                    box_k.separator(factor=0.4)
+                if "Eyelid_Relax" in kbs:
+                    box_k.prop(kbs["Eyelid_Relax"], "value", text="Relax / Narrow Eyelids", slider=True)
+                box_k.separator(factor=0.4)
 
                 labels = {
                     "AI_Cheeks_Jaw": "Cheeks & Jaw",

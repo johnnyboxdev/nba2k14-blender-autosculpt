@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "nba2k14_autosculpt"
-version = "1.0.1"
+version = "1.0.2"
 name = "NBA 2K14 Auto-Sculpt"
 tagline = "AI single-photo 3D cyberface sculpting, UV auto-align, hair tuck & safe .OBJ export for NBA 2K14"
 maintainer = "johnnyboxdev"

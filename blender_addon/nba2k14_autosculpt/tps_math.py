@@ -365,6 +365,20 @@ def compute_autosculpt_shape_keys(
             d = d * (max_delta_units / mag)
         raw_delta_by_id[idx] = d
 
+    # Protect natural NBA 2K14 eyelid aperture: keep eye position/spacing/tilt 100%,
+    # but dampen vertical eyelid stretching relative to each eye's center so players
+    # never get a wide-eyed / surprised stare in-game!
+    for eye_ring in (LEFT_EYE_INDICES, RIGHT_EYE_INDICES):
+        present_eye = [i for i in eye_ring if i in raw_delta_by_id]
+        if len(present_eye) >= 4:
+            mean_d = np.mean([raw_delta_by_id[i] for i in present_eye], axis=0)
+            for i in present_eye:
+                rel = raw_delta_by_id[i] - mean_d
+                # Keep horizontal width/tilt mostly intact, heavily dampen vertical widening & Z bulge
+                rel[1] *= 0.22
+                rel[2] *= 0.35
+                raw_delta_by_id[i] = mean_d + rel
+
     # 3. Static zero-displacement anchor pins (neck rim + back of skull)
     static_pins = _build_static_anchor_pins(verts, skin_indices, neck_indices)
     static_zeros = np.zeros((len(static_pins), 3), dtype=np.float64)
@@ -485,9 +499,12 @@ def _apply_rigid_eye_and_mouth_coupling(
         r_pts = [base_lm_3d[i] for i in RIGHT_EYE_INDICES if i in base_lm_3d]
         if l_pts and len(left_eye_vs) > 0:
             l_shift = solve_tps_3d(ctrl_all, del_all, np.asarray(l_pts), reg=reg_val).mean(axis=0)
+            # Never let eyeballs push forward ahead of the eyelid rim (causes bug-eyed stare)
+            l_shift[2] = min(l_shift[2], 0.0) - 0.012
             disp[left_eye_vs] = l_shift
         if r_pts and len(right_eye_vs) > 0:
             r_shift = solve_tps_3d(ctrl_all, del_all, np.asarray(r_pts), reg=reg_val).mean(axis=0)
+            r_shift[2] = min(r_shift[2], 0.0) - 0.012
             disp[right_eye_vs] = r_shift
 
     mouth_mask = part_masks.get("Mouth_Teeth")
@@ -497,6 +514,54 @@ def _apply_rigid_eye_and_mouth_coupling(
         if m_pts:
             m_shift = solve_tps_3d(ctrl_all, del_all, np.asarray(m_pts), reg=reg_val).mean(axis=0)
             disp[mouth_idxs] = m_shift
+
+
+def compute_eyelid_relax_deltas(
+    verts: np.ndarray,
+    part_masks: dict[str, np.ndarray],
+) -> np.ndarray:
+    """
+    Compute the `Eyelid_Relax` Shape Key that gently relaxes/narrows upper & lower eyelids
+    around each eyeball (eliminating wide-eyed stares and dialing in sleek almond eyes).
+    """
+    verts = np.asarray(verts, dtype=np.float64)
+    disp = np.zeros_like(verts)
+    eyes_mask = part_masks.get("Eyes")
+    skin_mask = part_masks.get("Face_Skin")
+    if eyes_mask is None or skin_mask is None or not np.any(eyes_mask) or not np.any(skin_mask):
+        return disp
+
+    eye_idxs = np.nonzero(eyes_mask)[0]
+    skin_idxs = np.nonzero(skin_mask)[0]
+    sv = verts[skin_idxs]
+    cx = float(np.median(verts[eye_idxs, 0]))
+
+    for side_idxs in (eye_idxs[verts[eye_idxs, 0] < cx], eye_idxs[verts[eye_idxs, 0] >= cx]):
+        if len(side_idxs) == 0:
+            continue
+        ev = verts[side_idxs]
+        ec = ev.mean(axis=0)
+        # Slightly recess eyeball deeper (-Z) as Eyelid_Relax increases
+        disp[side_idxs, 2] = -0.022
+
+        dx = (sv[:, 0] - ec[0]) / 0.23
+        dy = (sv[:, 1] - ec[1]) / 0.13
+        dz = (sv[:, 2] - (ec[2] + 0.03)) / 0.22
+        r2 = dx * dx + dy * dy + dz * dz
+        w = np.exp(-1.6 * r2) * (r2 < 2.2)
+        if not np.any(w > 1e-4):
+            continue
+
+        # Upper eyelid pulls smoothly down; lower eyelid nudges smoothly up
+        upper_w = np.clip((sv[:, 1] - ec[1]) / 0.045, 0.0, 1.0)
+        lower_w = np.clip((ec[1] - sv[:, 1]) / 0.045, 0.0, 1.0)
+        dy_move = (-0.055 * upper_w + 0.030 * lower_w) * w
+        dz_move = (0.014 * (upper_w + lower_w)) * w
+
+        disp[skin_idxs, 1] += dy_move
+        disp[skin_idxs, 2] += dz_move
+
+    return disp
 
 
 def compute_hair_tuck_deltas(

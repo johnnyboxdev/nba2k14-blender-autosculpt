@@ -30,6 +30,7 @@ from .mesh_utils import (
 from .tps_math import (
     REGION_LANDMARKS,
     compute_autosculpt_shape_keys,
+    compute_eyelid_relax_deltas,
     compute_hair_tuck_deltas,
     compute_uv_auto_align,
 )
@@ -40,7 +41,7 @@ from .worker_bridge import (
 )
 
 
-AI_SHAPE_KEY_NAMES = ["AI_Full", *REGION_LANDMARKS.keys()]
+AI_SHAPE_KEY_NAMES = ["AI_Full", "Eyelid_Relax", *REGION_LANDMARKS.keys()]
 
 
 def _get_worker_dir_pref(context) -> str:
@@ -229,9 +230,13 @@ class NBA2K14_OT_auto_sculpt(bpy.types.Operator):
             symmetry_blend=float(props.symmetry_blend),
         )
 
-        # Also pre-generate Tuck_3D_Hair Shape Key if this head has 3D hair cards (e.g. Marc Gasol)
+        # Also pre-generate Eyelid_Relax (default subtle 0.25 for natural relaxed eyes)
+        # and Tuck_3D_Hair Shape Key if this head has 3D hair cards (e.g. Marc Gasol)
         defaults = {name: 0.0 for name in shape_deltas}
         defaults["AI_Full"] = 1.0
+        if np.any(parts["Eyes"]):
+            shape_deltas["Eyelid_Relax"] = compute_eyelid_relax_deltas(verts, parts)
+            defaults["Eyelid_Relax"] = 0.25
         if np.any(parts["Hair_3D"]):
             shape_deltas["Tuck_3D_Hair"] = compute_hair_tuck_deltas(
                 verts, parts["Face_Skin"], parts["Hair_3D"]
