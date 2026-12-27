@@ -296,6 +296,137 @@ def assign_texture_to_face_skin(obj: bpy.types.Object, image_path: str) -> bool:
     return True
 
 
+def _is_hair_material_name(name: str) -> bool:
+    low = (name or "").lower()
+    if "face_skin" in low or low == "skin":
+        return False
+    if "eye" in low or "mouth" in low or "teeth" in low or "tongue" in low:
+        return False
+    if "headband" in low or "band" in low:
+        return False
+    return True
+
+
+def setup_hair_materials_alpha(
+    obj: bpy.types.Object,
+    source_obj_path: str | None = None,
+    explicit_hair_image: str | None = None,
+) -> tuple[int, str | None]:
+    """
+    Wire `hair_diffuse.png` (Color + Alpha cutout) onto all 3D hair materials (`Part_12`, etc.)
+    with double-sided hair cards and matte hair roughness for Blender 4.2+ / 5.1+ EEVEE.
+
+    Returns (updated_material_count, resolved_hair_image_path).
+    """
+    mesh = obj.data
+    hair_mats = [m for m in mesh.materials if m is not None and _is_hair_material_name(m.name)]
+    if not hair_mats:
+        return (0, None)
+
+    # Resolve hair_diffuse.png path
+    hair_path: str | None = None
+    candidates: list[str] = []
+    if explicit_hair_image:
+        candidates.append(explicit_hair_image)
+    for src in (source_obj_path, str(obj.get("nba2k14_source_obj") or ""), str(obj.get("nba2k14_base_tex_path") or "")):
+        if src:
+            candidates.append(str(Path(src).parent / "hair_diffuse.png"))
+
+    for c in candidates:
+        if c and os.path.isfile(c):
+            hair_path = c
+            break
+
+    # Fallback: check if any hair material already references an existing hair image
+    if hair_path is None:
+        for mat in hair_mats:
+            if mat.use_nodes and mat.node_tree:
+                for node in mat.node_tree.nodes:
+                    if node.type == "TEX_IMAGE" and node.image is not None:
+                        fp = bpy.path.abspath(node.image.filepath)
+                        if fp and os.path.isfile(fp) and "face_diffuse" not in os.path.basename(fp).lower():
+                            hair_path = fp
+                            break
+            if hair_path:
+                break
+
+    if not hair_path:
+        return (0, None)
+
+    img = bpy.data.images.load(hair_path, check_existing=True)
+    try:
+        img.reload()
+    except Exception:
+        pass
+    try:
+        img.alpha_mode = "STRAIGHT"
+    except Exception:
+        pass
+
+    updated = 0
+    for mat in hair_mats:
+        mat.use_nodes = True
+        nt = mat.node_tree
+        bsdf = None
+        tex_nodes = []
+        for node in nt.nodes:
+            if node.type == "BSDF_PRINCIPLED":
+                bsdf = node
+            elif node.type == "TEX_IMAGE":
+                tex_nodes.append(node)
+
+        if bsdf is None:
+            bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+            bsdf.location = (0, 0)
+
+        # Keep a single clean TEX_IMAGE node (Blender's MTL importer sometimes creates a second
+        # grayscale map_d node that uses Color instead of Alpha!).
+        if tex_nodes:
+            tex_node = tex_nodes[0]
+            for extra in tex_nodes[1:]:
+                nt.nodes.remove(extra)
+        else:
+            tex_node = nt.nodes.new("ShaderNodeTexImage")
+            tex_node.location = (-360, 260)
+
+        tex_node.image = img
+        # Clear any stale links into Base Color / Alpha before re-wiring cleanly
+        for inp_name in ("Base Color", "Alpha"):
+            if inp_name in bsdf.inputs:
+                for lk in list(bsdf.inputs[inp_name].links):
+                    nt.links.remove(lk)
+
+        if "Base Color" in bsdf.inputs:
+            nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
+        if "Alpha" in bsdf.inputs and "Alpha" in tex_node.outputs:
+            nt.links.new(tex_node.outputs["Alpha"], bsdf.inputs["Alpha"])
+        if "Roughness" in bsdf.inputs:
+            bsdf.inputs["Roughness"].default_value = 0.72
+        if "Specular IOR Level" in bsdf.inputs:
+            bsdf.inputs["Specular IOR Level"].default_value = 0.25
+
+        # Single-sided 2K14 hair cards must be visible from both sides with alpha cutouts
+        try:
+            mat.use_backface_culling = False
+        except Exception:
+            pass
+        try:
+            if hasattr(mat, "surface_render_method"):
+                mat.surface_render_method = "DITHERED"
+        except Exception:
+            pass
+        try:
+            if hasattr(mat, "blend_method"):
+                mat.blend_method = "HASHED"
+        except Exception:
+            pass
+
+        updated += 1
+
+    obj["nba2k14_hair_tex_path"] = hair_path
+    return (updated, hair_path)
+
+
 def set_shape_keys_from_deltas(
     obj: bpy.types.Object,
     basis_verts: np.ndarray,

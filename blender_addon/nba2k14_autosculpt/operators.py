@@ -25,6 +25,7 @@ from .mesh_utils import (
     map_uv_landmarks_to_3d,
     restore_uv_backup,
     set_shape_keys_from_deltas,
+    setup_hair_materials_alpha,
     toggle_part_visibility_edit_hide,
 )
 from .character_creator import (
@@ -143,7 +144,10 @@ class NBA2K14_OT_import_hihead(bpy.types.Operator, ImportHelper):
         if base_tex.is_file():
             obj["nba2k14_base_tex_path"] = str(base_tex)
 
-        # Switch viewport shading to Material Preview so the user immediately sees the face skin!
+        # Automatically wire RGBA hair_diffuse.png (Color + Alpha cutout) onto 3D hair cards
+        hair_mats_wired, hair_tex_used = setup_hair_materials_alpha(obj, source_obj_path=fp)
+
+        # Switch viewport shading to Material Preview so the user immediately sees the face skin & 3D hair!
         for area in context.screen.areas:
             if area.type == "VIEW_3D":
                 for space in area.spaces:
@@ -152,10 +156,11 @@ class NBA2K14_OT_import_hihead(bpy.types.Operator, ImportHelper):
 
         parts = classify_2k14_parts(obj)
         hair_n = int(np.sum(parts["Hair_3D"]))
+        hair_msg = f", hair alpha wired ({hair_mats_wired} mat)" if hair_mats_wired > 0 else ""
         self.report(
             {"INFO"},
             f"Loaded {obj.name}: {len(obj.data.vertices):,} verts "
-            f"(Face_Skin={int(np.sum(parts['Face_Skin'])):,}, 3D Hair={hair_n:,})",
+            f"(Face_Skin={int(np.sum(parts['Face_Skin'])):,}, 3D Hair={hair_n:,}{hair_msg})",
         )
         return {"FINISHED"}
 
@@ -655,6 +660,43 @@ class NBA2K14_OT_apply_cc_preset(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class NBA2K14_OT_fix_hair_material(bpy.types.Operator, ImportHelper):
+    bl_idname = "nba2k14.fix_hair_material"
+    bl_label = "Load / Fix 3D Hair Texture"
+    bl_description = "Load a hair_diffuse.png (from NBA 2K14 Studio's Blender ZIP) and wire Color + Alpha transparency onto 3D hair cards"
+    filename_ext = ".png"
+    filter_glob: StringProperty(default="*.png;*.tga;*.dds;*.jpg;*.jpeg", options={"HIDDEN"})
+
+    def invoke(self, context, event):
+        obj = _active_mesh_object(context)
+        if obj is not None:
+            for key in ("nba2k14_hair_tex_path", "nba2k14_source_obj"):
+                raw = str(obj.get(key) or "")
+                if raw:
+                    cand = Path(raw) if key == "nba2k14_hair_tex_path" else (Path(raw).parent / "hair_diffuse.png")
+                    if cand.is_file():
+                        self.filepath = str(cand)
+                        break
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        obj = _active_mesh_object(context)
+        if obj is None:
+            self.report({"ERROR"}, "Select an NBA 2K14 head mesh first.")
+            return {"CANCELLED"}
+        fp = bpy.path.abspath(self.filepath)
+        if not os.path.isfile(fp):
+            self.report({"ERROR"}, f"Hair texture not found: {fp}")
+            return {"CANCELLED"}
+        count, _ = setup_hair_materials_alpha(obj, explicit_hair_image=fp)
+        if count == 0:
+            self.report({"WARNING"}, "No separate 3D hair material (e.g. Part_12) was found on this mesh.")
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Wired 3D hair texture + Alpha cutout on {count} hair material(s): {os.path.basename(fp)}")
+        return {"FINISHED"}
+
+
 CLASSES = (
     NBA2K14_OT_check_worker,
     NBA2K14_OT_import_hihead,
@@ -667,6 +709,7 @@ CLASSES = (
     NBA2K14_OT_reset_uv,
     NBA2K14_OT_select_face_skin,
     NBA2K14_OT_build_hair_tuck,
+    NBA2K14_OT_fix_hair_material,
     NBA2K14_OT_apply_visibility,
     NBA2K14_OT_export_2k14_obj,
 )

@@ -121,6 +121,7 @@ class NBA2K14_PT_main_panel(bpy.types.Panel):
         row_v = box_hair.row(align=True)
         row_v.prop(props, "hide_headband", toggle=True)
         row_v.prop(props, "hide_hair_3d", toggle=True)
+        box_hair.operator("nba2k14.fix_hair_material", text="Load / Fix 3D Hair Texture & Alpha", icon="IMAGE_ALPHA")
         box_hair.operator("nba2k14.build_hair_tuck", text="Tuck / Untuck 3D Hair Inside Skull", icon="STRANDS")
         if obj is not None and obj.data.shape_keys and "Tuck_3D_Hair" in obj.data.shape_keys.key_blocks:
             box_hair.prop(
