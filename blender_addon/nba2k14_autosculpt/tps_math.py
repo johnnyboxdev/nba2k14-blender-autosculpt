@@ -324,26 +324,25 @@ def compute_autosculpt_shape_keys(
 
     target_pts = np.asarray(target_rect_xyz, dtype=np.float64).copy()
 
-    # Optional RTX Depth Anything V2 Z-relief fusion (blends true monocular depth with MediaPipe Z)
+    # Optional RTX Depth Anything V2 Z-relief fusion (gently clamped so monocular depth never spikes)
     depth_applied = False
     if target_depth_z is not None and depth_weight > 0.01:
         tz = np.asarray(target_depth_z, dtype=np.float64)
         if len(tz) >= len(target_pts):
-            # Subtract base depth if available, else compare against target MediaPipe canonical Z
             if base_depth_z is not None and len(base_depth_z) >= len(target_pts):
                 bz = np.asarray(base_depth_z, dtype=np.float64)
-                dz_extra = np.clip((tz[:len(target_pts)] - bz[:len(target_pts)]), -0.35, 0.35)
-                target_pts[:, 2] += dz_extra * float(depth_weight) * 0.55
+                dz_extra = np.clip((tz[:len(target_pts)] - bz[:len(target_pts)]), -0.14, 0.14)
+                target_pts[:, 2] += dz_extra * float(depth_weight) * 0.45
             else:
                 mp_z = target_pts[:, 2]
-                # Align depth scale/mean to mp_z across control landmarks
                 valid_c = [i for i in ALL_CONTROL_INDICES if i < len(target_pts)]
                 tz_c = tz[valid_c]
                 mp_c = mp_z[valid_c]
                 tz_std = max(float(np.std(tz_c)), 1e-5)
                 mp_std = max(float(np.std(mp_c)), 1e-5)
                 tz_norm = (tz[:len(target_pts)] - float(np.mean(tz_c))) * (mp_std / tz_std) + float(np.mean(mp_c))
-                target_pts[:, 2] = (1.0 - float(depth_weight)) * mp_z + float(depth_weight) * tz_norm
+                dz_diff = np.clip(tz_norm - mp_z, -0.14, 0.14)
+                target_pts[:, 2] = mp_z + float(depth_weight) * dz_diff
             depth_applied = True
 
     src_align = np.array([target_pts[i] for i in align_ids], dtype=np.float64)
@@ -365,18 +364,16 @@ def compute_autosculpt_shape_keys(
             d = d * (max_delta_units / mag)
         raw_delta_by_id[idx] = d
 
-    # Protect natural NBA 2K14 eyelid aperture: keep eye position/spacing/tilt 100%,
-    # but dampen vertical eyelid stretching relative to each eye's center so players
-    # never get a wide-eyed / surprised stare in-game!
+    # Protect natural NBA 2K14 eyelid aperture: keep eye center shift coherent with brow
+    # while dampening vertical eyelid stretching so players never look wide-eyed!
     for eye_ring in (LEFT_EYE_INDICES, RIGHT_EYE_INDICES):
         present_eye = [i for i in eye_ring if i in raw_delta_by_id]
         if len(present_eye) >= 4:
             mean_d = np.mean([raw_delta_by_id[i] for i in present_eye], axis=0)
             for i in present_eye:
                 rel = raw_delta_by_id[i] - mean_d
-                # Keep horizontal width/tilt mostly intact, heavily dampen vertical widening & Z bulge
-                rel[1] *= 0.22
-                rel[2] *= 0.35
+                rel[1] *= 0.35
+                rel[2] *= 0.55
                 raw_delta_by_id[i] = mean_d + rel
 
     # 3. Static zero-displacement anchor pins (neck rim + back of skull)
@@ -384,10 +381,10 @@ def compute_autosculpt_shape_keys(
     static_zeros = np.zeros((len(static_pins), 3), dtype=np.float64)
     attenuation = _compute_neck_and_back_attenuation(verts, skin_indices)
 
-    def _solve_for_active_ids(active_ids: list[int], reg_val: float = 3.0e-3) -> np.ndarray:
+    def _solve_for_active_ids(active_ids: list[int], reg_val: float = 2.8e-2) -> np.ndarray:
         """
-        Solve TPS where `active_ids` carry their target deltas while all other curated
-        landmarks act as soft zero anchors (isolating regional Shape Keys cleanly!).
+        Solve smooth, overshoot-free TPS where `active_ids` carry their target deltas
+        while other landmarks act as soft zero anchors.
         """
         active_set = set(active_ids)
         c_pts = []
@@ -408,28 +405,32 @@ def compute_autosculpt_shape_keys(
         disp = solve_tps_3d(ctrl_all, del_all, verts, reg=reg_val)
         disp *= attenuation[:, None]
 
+        # Smooth tanh cap guarantees TPS can NEVER overshoot into sharp spikes/wings!
+        mags = np.linalg.norm(disp, axis=1, keepdims=True)
+        safe_cap = max(0.05, float(max_delta_units))
+        scale_f = np.where(mags > 1e-8, safe_cap * np.tanh(mags / safe_cap) / np.maximum(mags, 1e-8), 1.0)
+        disp *= scale_f
+
         # Enforce hard zero on the very bottom neck seam vertices
         if len(neck_indices) > 0:
             disp[neck_indices] = 0.0
 
         # Optional gentle symmetry stabilization on Face_Skin X/Y/Z
         if symmetry_blend > 1e-3:
-            # Symmetrize displacement only subtly via mirror-X nearest check on skin
             disp = _gentle_symmetrize_disp(verts, disp, skin_indices, strength=symmetry_blend)
 
-        # Rigidly couple Eyes (Left & Right separately) and Mouth_Teeth so eyeballs never squish!
-        _apply_rigid_eye_and_mouth_coupling(
-            verts, disp, part_masks, base_lm_3d, ctrl_all, del_all, reg_val
-        )
+        # Couple Eyes (Left & Right) and Mouth_Teeth directly to the final Face_Skin socket
+        # displacement so eyeballs stay 100% locked inside eyelids (zero clipping)!
+        _apply_rigid_eye_and_mouth_coupling(verts, disp, part_masks)
         return disp
 
     shape_keys: dict[str, np.ndarray] = {}
-    shape_keys["AI_Full"] = _solve_for_active_ids(ctrl_ids, reg_val=2.8e-3)
+    shape_keys["AI_Full"] = _solve_for_active_ids(ctrl_ids, reg_val=2.6e-2)
 
     for reg_name, reg_ids in REGION_LANDMARKS.items():
         present = [i for i in reg_ids if i in raw_delta_by_id]
         if present:
-            shape_keys[reg_name] = _solve_for_active_ids(present, reg_val=3.8e-3)
+            shape_keys[reg_name] = _solve_for_active_ids(present, reg_val=3.5e-2)
 
     # Compute summary stats in centimeters (1 Blender unit = 10 cm in 2K14)
     full_mags = np.linalg.norm(shape_keys["AI_Full"][skin_indices], axis=1) if len(skin_indices) else np.zeros(1)
@@ -458,19 +459,17 @@ def _gentle_symmetrize_disp(
     out = disp.copy()
     sv = verts[skin_indices]
     sd = disp[skin_indices]
-    # Center X around median skin X (~0.0)
     cx = float(np.median(sv[:, 0]))
     mirrored = sv.copy()
     mirrored[:, 0] = 2.0 * cx - mirrored[:, 0]
 
-    # Fast batched squared distance on ~1400 skin verts (~4 ms in NumPy!)
     d2 = np.sum((mirrored[:, None, :] - sv[None, :, :]) ** 2, axis=2)
     nn = np.argmin(d2, axis=1)
     min_d = np.sqrt(d2[np.arange(len(sv)), nn])
-    valid = min_d < 0.14  # only symmetrize matched twin pairs
+    valid = min_d < 0.14
 
     twin_d = sd[nn].copy()
-    twin_d[:, 0] = -twin_d[:, 0]  # flip X displacement for mirror twin
+    twin_d[:, 0] = -twin_d[:, 0]
     sym = 0.5 * (sd + twin_d)
     blended = (1.0 - strength) * sd + strength * sym
     sd_new = np.where(valid[:, None], blended, sd)
@@ -482,38 +481,40 @@ def _apply_rigid_eye_and_mouth_coupling(
     verts: np.ndarray,
     disp: np.ndarray,
     part_masks: dict[str, np.ndarray],
-    base_lm_3d: dict[int, np.ndarray],
-    ctrl_all: np.ndarray,
-    del_all: np.ndarray,
-    reg_val: float,
 ) -> None:
-    """Translate Left Eyeball, Right Eyeball, and Mouth_Teeth rigidly with their socket centers."""
+    """
+    Translate Left Eyeball, Right Eyeball, and Mouth_Teeth rigidly by the exact average
+    displacement of the nearest Face_Skin socket vertices around each part so eyeballs
+    and teeth ALWAYS stay cleanly centered inside the sculpted eyelids and lips!
+    """
+    skin_mask = part_masks.get("Face_Skin")
+    if skin_mask is None or not np.any(skin_mask):
+        return
+    skin_idxs = np.nonzero(skin_mask)[0]
+    sv = verts[skin_idxs]
+    sd = disp[skin_idxs]
+
     eyes_mask = part_masks.get("Eyes")
     if eyes_mask is not None and np.any(eyes_mask):
         eye_idxs = np.nonzero(eyes_mask)[0]
         cx = float(np.median(verts[eye_idxs, 0]))
-        left_eye_vs = eye_idxs[verts[eye_idxs, 0] < cx]
-        right_eye_vs = eye_idxs[verts[eye_idxs, 0] >= cx]
-
-        l_pts = [base_lm_3d[i] for i in LEFT_EYE_INDICES if i in base_lm_3d]
-        r_pts = [base_lm_3d[i] for i in RIGHT_EYE_INDICES if i in base_lm_3d]
-        if l_pts and len(left_eye_vs) > 0:
-            l_shift = solve_tps_3d(ctrl_all, del_all, np.asarray(l_pts), reg=reg_val).mean(axis=0)
-            # Never let eyeballs push forward ahead of the eyelid rim (causes bug-eyed stare)
-            l_shift[2] = min(l_shift[2], 0.0) - 0.012
-            disp[left_eye_vs] = l_shift
-        if r_pts and len(right_eye_vs) > 0:
-            r_shift = solve_tps_3d(ctrl_all, del_all, np.asarray(r_pts), reg=reg_val).mean(axis=0)
-            r_shift[2] = min(r_shift[2], 0.0) - 0.012
-            disp[right_eye_vs] = r_shift
+        for side_vs in (eye_idxs[verts[eye_idxs, 0] < cx], eye_idxs[verts[eye_idxs, 0] >= cx]):
+            if len(side_vs) == 0:
+                continue
+            ec = verts[side_vs].mean(axis=0)
+            d2 = np.sum((sv - ec[None, :]) ** 2, axis=1)
+            k = min(20, len(skin_idxs))
+            nearest = np.argpartition(d2, k - 1)[:k]
+            disp[side_vs] = sd[nearest].mean(axis=0)
 
     mouth_mask = part_masks.get("Mouth_Teeth")
     if mouth_mask is not None and np.any(mouth_mask):
         mouth_idxs = np.nonzero(mouth_mask)[0]
-        m_pts = [base_lm_3d[i] for i in MOUTH_RING_INDICES if i in base_lm_3d]
-        if m_pts:
-            m_shift = solve_tps_3d(ctrl_all, del_all, np.asarray(m_pts), reg=reg_val).mean(axis=0)
-            disp[mouth_idxs] = m_shift
+        mc = verts[mouth_idxs].mean(axis=0)
+        d2 = np.sum((sv - mc[None, :]) ** 2, axis=1)
+        k = min(24, len(skin_idxs))
+        nearest = np.argpartition(d2, k - 1)[:k]
+        disp[mouth_idxs] = sd[nearest].mean(axis=0)
 
 
 def compute_eyelid_relax_deltas(
@@ -522,7 +523,8 @@ def compute_eyelid_relax_deltas(
 ) -> np.ndarray:
     """
     Compute the `Eyelid_Relax` Shape Key that gently relaxes/narrows upper & lower eyelids
-    around each eyeball (eliminating wide-eyed stares and dialing in sleek almond eyes).
+    around each eyeball (eliminating wide-eyed stares and dialing in sleek almond eyes)
+    without ever letting the eyeball poke through the skin.
     """
     verts = np.asarray(verts, dtype=np.float64)
     disp = np.zeros_like(verts)
@@ -541,22 +543,22 @@ def compute_eyelid_relax_deltas(
             continue
         ev = verts[side_idxs]
         ec = ev.mean(axis=0)
-        # Slightly recess eyeball deeper (-Z) as Eyelid_Relax increases
-        disp[side_idxs, 2] = -0.022
+        # Gently recess eyeball slightly (-Z) so closing lids always clear the cornea
+        disp[side_idxs, 2] = -0.014
 
-        dx = (sv[:, 0] - ec[0]) / 0.23
-        dy = (sv[:, 1] - ec[1]) / 0.13
-        dz = (sv[:, 2] - (ec[2] + 0.03)) / 0.22
+        dx = (sv[:, 0] - ec[0]) / 0.22
+        dy = (sv[:, 1] - ec[1]) / 0.11
+        dz = (sv[:, 2] - (ec[2] + 0.04)) / 0.18
         r2 = dx * dx + dy * dy + dz * dz
-        w = np.exp(-1.6 * r2) * (r2 < 2.2)
+        w = np.exp(-2.0 * r2) * (r2 < 2.0)
         if not np.any(w > 1e-4):
             continue
 
-        # Upper eyelid pulls smoothly down; lower eyelid nudges smoothly up
+        # Upper eyelid pulls smoothly down; lower eyelid nudges smoothly up (both slightly +Z over cornea)
         upper_w = np.clip((sv[:, 1] - ec[1]) / 0.045, 0.0, 1.0)
         lower_w = np.clip((ec[1] - sv[:, 1]) / 0.045, 0.0, 1.0)
-        dy_move = (-0.055 * upper_w + 0.030 * lower_w) * w
-        dz_move = (0.014 * (upper_w + lower_w)) * w
+        dy_move = (-0.042 * upper_w + 0.022 * lower_w) * w
+        dz_move = (0.018 * (upper_w + lower_w)) * w
 
         disp[skin_idxs, 1] += dy_move
         disp[skin_idxs, 2] += dz_move

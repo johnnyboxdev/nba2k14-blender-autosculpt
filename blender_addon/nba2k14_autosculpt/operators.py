@@ -182,10 +182,11 @@ class NBA2K14_OT_auto_sculpt(bpy.types.Operator):
         if "nba2k14_orig_vert_count" not in obj:
             obj["nba2k14_orig_vert_count"] = len(obj.data.vertices)
 
-        # Resolve base player's face_diffuse.png (optional, makes landmark matching 100% exact!)
+        # Resolve base player's face_diffuse.png (NEVER accidentally reuse the custom photo/UV sheet!)
+        uv_tex = bpy.path.abspath(props.uv_target_texture.strip()) if props.uv_target_texture.strip() else ""
         base_tex = bpy.path.abspath(props.base_texture_override.strip()) if props.base_texture_override.strip() else ""
         if not base_tex or not os.path.isfile(base_tex):
-            base_tex = get_face_skin_texture_path(obj) or ""
+            base_tex = get_face_skin_texture_path(obj, exclude_paths=(photo_path, uv_tex)) or ""
 
         res = run_pair_analysis(
             target_photo=photo_path,
@@ -230,13 +231,13 @@ class NBA2K14_OT_auto_sculpt(bpy.types.Operator):
             symmetry_blend=float(props.symmetry_blend),
         )
 
-        # Also pre-generate Eyelid_Relax (default subtle 0.25 for natural relaxed eyes)
+        # Also pre-generate Eyelid_Relax (opt-in slider starting at 0.0)
         # and Tuck_3D_Hair Shape Key if this head has 3D hair cards (e.g. Marc Gasol)
         defaults = {name: 0.0 for name in shape_deltas}
         defaults["AI_Full"] = 1.0
         if np.any(parts["Eyes"]):
             shape_deltas["Eyelid_Relax"] = compute_eyelid_relax_deltas(verts, parts)
-            defaults["Eyelid_Relax"] = 0.25
+            defaults["Eyelid_Relax"] = 0.0
         if np.any(parts["Hair_3D"]):
             shape_deltas["Tuck_3D_Hair"] = compute_hair_tuck_deltas(
                 verts, parts["Face_Skin"], parts["Hair_3D"]

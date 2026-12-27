@@ -144,7 +144,8 @@ def map_uv_landmarks_to_3d(
     Works cleanly on ANY NBA 2K14 player mesh regardless of topology or vertex count!
     """
     mesh = obj.data
-    uv_layer = mesh.uv_layers.active
+    # Always use the un-warped UVMap_Original if the user already ran Auto-Align UVs!
+    uv_layer = mesh.uv_layers.get("UVMap_Original") or mesh.uv_layers.active
     if uv_layer is None:
         raise ValueError("Selected mesh has no active UV map.")
 
@@ -217,11 +218,30 @@ def map_uv_landmarks_to_3d(
     return out
 
 
-def get_face_skin_texture_path(obj: bpy.types.Object) -> str | None:
+def get_face_skin_texture_path(
+    obj: bpy.types.Object,
+    exclude_paths: tuple[str, ...] = (),
+) -> str | None:
     """Find the original base player's face_diffuse.png for accurate base landmark matching."""
-    stored = obj.get("nba2k14_base_tex_path")
-    if stored and os.path.isfile(str(stored)):
-        return str(stored)
+    excluded = {os.path.normcase(os.path.abspath(p)) for p in exclude_paths if p}
+
+    def _allowed(path_str: str | None) -> str | None:
+        if not path_str or not os.path.isfile(path_str):
+            return None
+        if os.path.normcase(os.path.abspath(path_str)) in excluded:
+            return None
+        return path_str
+
+    stored = _allowed(str(obj.get("nba2k14_base_tex_path") or ""))
+    if stored:
+        return stored
+
+    src_obj = str(obj.get("nba2k14_source_obj") or "")
+    if src_obj:
+        sib = _allowed(str(Path(src_obj).parent / "face_diffuse.png"))
+        if sib:
+            return sib
+
     mesh = obj.data
     for mat in mesh.materials:
         if mat is None:
@@ -231,8 +251,8 @@ def get_face_skin_texture_path(obj: bpy.types.Object) -> str | None:
         if mat.use_nodes and mat.node_tree:
             for node in mat.node_tree.nodes:
                 if node.type == "TEX_IMAGE" and node.image is not None:
-                    fp = bpy.path.abspath(node.image.filepath)
-                    if fp and os.path.isfile(fp):
+                    fp = _allowed(bpy.path.abspath(node.image.filepath))
+                    if fp:
                         return fp
     return None
 

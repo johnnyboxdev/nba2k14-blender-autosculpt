@@ -18,7 +18,7 @@ from . import operators, ui_panel
 bl_info = {
     "name": "NBA 2K14 Auto-Sculpt",
     "author": "johnnyboxdev",
-    "version": (1, 0, 2),
+    "version": (1, 0, 3),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > 2K14 Sculpt",
     "description": "AI single-photo 3D cyberface sculpting, UV auto-align, hair tuck & safe .OBJ export for NBA 2K14",
@@ -62,7 +62,7 @@ class NBA2K14SculptProperties(bpy.types.PropertyGroup):
     )
     target_photo: StringProperty(
         name="Front Photo",
-        description="Clear front-facing photo of the person to auto-sculpt",
+        description="Clear front-facing portrait photo of the person to auto-sculpt (NOT a stretched UV sheet)",
         subtype="FILE_PATH",
         default="",
     )
@@ -80,7 +80,7 @@ class NBA2K14SculptProperties(bpy.types.PropertyGroup):
     depth_weight: FloatProperty(
         name="Depth Relief",
         description="Blend weight of RTX Depth Anything V2 3D depth relief",
-        default=0.35,
+        default=0.20,
         min=0.0,
         max=1.0,
         subtype="FACTOR",
