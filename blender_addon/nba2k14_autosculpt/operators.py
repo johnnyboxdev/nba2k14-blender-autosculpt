@@ -27,6 +27,11 @@ from .mesh_utils import (
     set_shape_keys_from_deltas,
     toggle_part_visibility_edit_hide,
 )
+from .character_creator import (
+    ALL_CC_SHAPE_KEYS,
+    CC_PRESETS,
+    compute_character_creator_shape_keys,
+)
 from .tps_math import (
     REGION_LANDMARKS,
     compute_autosculpt_shape_keys,
@@ -569,12 +574,95 @@ class NBA2K14_OT_export_2k14_obj(bpy.types.Operator, ExportHelper):
         return {"FINISHED"}
 
 
+class NBA2K14_OT_init_character_creator(bpy.types.Operator):
+    bl_idname = "nba2k14.init_character_creator"
+    bl_label = "Enable Character Creator Sliders"
+    bl_description = (
+        "Generate 18 real-time Character Creator facial sliders (Eyes, Nose Pango/Tangos, "
+        "Mouth, Gaunt/Chubby Cheeks, Round/Oval Face Shape & Chin) on the active 2K14 head — "
+        "works offline and stacks cleanly on top of AI Auto-Sculpt!"
+    )
+
+    def execute(self, context):
+        obj = _active_mesh_object(context)
+        if obj is None:
+            self.report({"ERROR"}, "Select an NBA 2K14 head mesh first.")
+            return {"CANCELLED"}
+        if obj.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        if "nba2k14_orig_vert_count" not in obj:
+            obj["nba2k14_orig_vert_count"] = len(obj.data.vertices)
+
+        parts = classify_2k14_parts(obj)
+        verts = get_base_verts_numpy(obj)
+        neck_idxs = find_neck_rim_vertices(obj, parts["Face_Skin"])
+
+        cc_deltas, meta = compute_character_creator_shape_keys(verts, parts, neck_idxs)
+        # Preserve existing slider values if user is re-initializing on the same head
+        defaults: dict[str, float] = {}
+        existing_kbs = obj.data.shape_keys.key_blocks if obj.data.shape_keys else None
+        for sk in cc_deltas:
+            if existing_kbs and sk in existing_kbs:
+                defaults[sk] = float(existing_kbs[sk].value)
+            else:
+                defaults[sk] = 0.0
+
+        set_shape_keys_from_deltas(
+            obj,
+            verts,
+            cc_deltas,
+            default_values=defaults,
+            slider_min=-1.2,
+            slider_max=1.2,
+        )
+        self.report(
+            {"INFO"},
+            f"Character Creator ready ({meta['count']} facial sliders, IOD={meta['iod_cm']} cm)! "
+            "Drag any slider left/right in real time.",
+        )
+        return {"FINISHED"}
+
+
+class NBA2K14_OT_apply_cc_preset(bpy.types.Operator):
+    bl_idname = "nba2k14.apply_cc_preset"
+    bl_label = "Apply Character Creator Preset"
+    bl_description = "Apply a quick facial proportion preset (or reset all 18 sliders to 0)"
+
+    preset: StringProperty(name="Preset", default="reset")
+
+    def execute(self, context):
+        obj = _active_mesh_object(context)
+        if obj is None:
+            self.report({"ERROR"}, "Select an NBA 2K14 head mesh first.")
+            return {"CANCELLED"}
+        if obj.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+
+        # Auto-initialize Character Creator sliders if not generated yet!
+        if obj.data.shape_keys is None or ALL_CC_SHAPE_KEYS[0] not in obj.data.shape_keys.key_blocks:
+            bpy.ops.nba2k14.init_character_creator()
+
+        kbs = obj.data.shape_keys.key_blocks if obj.data.shape_keys else None
+        if kbs is None:
+            return {"CANCELLED"}
+
+        values = CC_PRESETS.get(self.preset, {})
+        for sk in ALL_CC_SHAPE_KEYS:
+            if sk in kbs:
+                kbs[sk].value = float(values.get(sk, 0.0))
+        obj.data.update()
+        self.report({"INFO"}, f"Applied Character Creator preset: {self.preset.title()}")
+        return {"FINISHED"}
+
+
 CLASSES = (
     NBA2K14_OT_check_worker,
     NBA2K14_OT_import_hihead,
     NBA2K14_OT_auto_sculpt,
     NBA2K14_OT_reset_sculpt,
     NBA2K14_OT_bake_sculpt,
+    NBA2K14_OT_init_character_creator,
+    NBA2K14_OT_apply_cc_preset,
     NBA2K14_OT_auto_align_uv,
     NBA2K14_OT_reset_uv,
     NBA2K14_OT_select_face_skin,

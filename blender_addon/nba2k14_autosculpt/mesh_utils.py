@@ -302,6 +302,8 @@ def set_shape_keys_from_deltas(
     deltas_by_name: dict[str, np.ndarray],
     *,
     default_values: dict[str, float] | None = None,
+    slider_min: float = -0.5,
+    slider_max: float = 1.6,
 ) -> list[str]:
     """
     Create or update Blender Shape Keys on `obj` cleanly (preserving exact vertex count!).
@@ -319,13 +321,13 @@ def set_shape_keys_from_deltas(
             kb = obj.shape_key_add(name=sk_name, from_mix=False)
         coords = (basis_verts + delta).astype(np.float32).ravel()
         kb.data.foreach_set("co", coords)
-        kb.slider_min = -0.5
-        kb.slider_max = 1.6
+        kb.slider_min = float(slider_min)
+        kb.slider_max = float(slider_max)
         if sk_name in defaults:
             kb.value = float(defaults[sk_name])
         created.append(sk_name)
 
-    # Select AI_Full (not Basis!) and enable Shape Key Edit Mode so Edit/Sculpt mode
+    # Select AI_Full (or latest non-Basis key) and enable Shape Key Edit Mode so Edit/Sculpt mode
     # immediately shows and edits the sculpted head instead of reverting to Basis!
     key_blocks = mesh.shape_keys.key_blocks
     ai_full_idx = key_blocks.find("AI_Full")

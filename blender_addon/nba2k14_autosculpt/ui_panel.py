@@ -7,6 +7,7 @@ from __future__ import annotations
 import bpy
 import numpy as np
 
+from .character_creator import ALL_CC_SHAPE_KEYS, CC_SLIDER_GROUPS
 from .mesh_utils import classify_2k14_parts
 from .operators import AI_SHAPE_KEY_NAMES, _active_mesh_object
 
@@ -137,4 +138,93 @@ class NBA2K14_PT_main_panel(bpy.types.Panel):
         exp.operator("nba2k14.export_2k14_obj", text="Export 2K14-Ready .OBJ", icon="EXPORT")
 
 
-CLASSES = (NBA2K14_PT_main_panel,)
+_CAT_INDEX = {
+    "EYES": 0,
+    "NOSE": 1,
+    "MOUTH": 2,
+    "CHEEKS": 3,
+    "SHAPE": 4,
+}
+
+
+class NBA2K14_PT_character_creator_panel(bpy.types.Panel):
+    bl_label = "Character Creator Sliders"
+    bl_idname = "NBA2K14_PT_character_creator_panel"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "2K14 Sculpt"
+    bl_order = 1
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.nba2k14_sculpt
+        obj = _active_mesh_object(context)
+
+        if obj is None:
+            layout.label(text="Select an NBA 2K14 head mesh first.", icon="INFO")
+            return
+
+        kbs = obj.data.shape_keys.key_blocks if obj.data.shape_keys else None
+        has_cc = bool(kbs and any(sk in kbs for sk in ALL_CC_SHAPE_KEYS))
+
+        # Top init / refresh + quick presets
+        top_row = layout.row()
+        top_row.scale_y = 1.25
+        top_row.operator(
+            "nba2k14.init_character_creator",
+            text="Rebuild Sliders" if has_cc else "Enable Character Creator Sliders (18)",
+            icon="OUTLINER_OB_ARMATURE",
+        )
+
+        # Quick 1-click starting presets
+        pbox = layout.box()
+        pbox.label(text="Quick Presets (Stacks w/ AI Sculpt)", icon="PRESET")
+        prow = pbox.row(align=True)
+        for pid, plabel in (
+            ("filipino", "Filipino"),
+            ("chubby", "Chubby"),
+            ("tangos", "Tangos"),
+            ("reset", "Reset"),
+        ):
+            op = prow.operator("nba2k14.apply_cc_preset", text=plabel)
+            op.preset = pid
+
+        if not has_cc:
+            layout.label(text="Click 'Enable' or a preset to sculpt live!", icon="INFO")
+            return
+
+        # Category tabs so the user can focus on Nose / Cheeks / Eyes / Shape easily
+        row_cat = layout.row(align=True)
+        row_cat.prop(props, "cc_category", expand=True)
+
+        sel_cat = props.cc_category
+        for grp_idx, (grp_title, items) in enumerate(CC_SLIDER_GROUPS):
+            if sel_cat != "ALL" and _CAT_INDEX.get(sel_cat) != grp_idx:
+                continue
+            gbox = layout.box()
+            gbox.label(text=grp_title, icon="MOD_SIMPLEDEFORM")
+            for sk_name, short_label, neg_lbl, pos_lbl in items:
+                if sk_name not in kbs:
+                    continue
+                gbox.prop(
+                    kbs[sk_name],
+                    "value",
+                    text=f"{short_label} ({neg_lbl} <-> {pos_lbl})",
+                    slider=True,
+                )
+
+        # Bake button right inside Character Creator panel too!
+        layout.separator(factor=0.4)
+        bake_row = layout.row()
+        bake_row.scale_y = 1.2
+        bake_row.operator(
+            "nba2k14.bake_sculpt",
+            text="Apply / Bake All Sliders to Mesh",
+            icon="CHECKMARK",
+        )
+
+
+CLASSES = (
+    NBA2K14_PT_main_panel,
+    NBA2K14_PT_character_creator_panel,
+)

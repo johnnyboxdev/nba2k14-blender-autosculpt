@@ -10,7 +10,7 @@ export a 2K14-ready .OBJ preserving exact vertex count.
 from __future__ import annotations
 
 import bpy
-from bpy.props import BoolProperty, FloatProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty, StringProperty
 
 from . import operators, ui_panel
 
@@ -18,10 +18,10 @@ from . import operators, ui_panel
 bl_info = {
     "name": "NBA 2K14 Auto-Sculpt",
     "author": "johnnyboxdev",
-    "version": (1, 0, 3),
+    "version": (1, 1, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar (N) > 2K14 Sculpt",
-    "description": "AI single-photo 3D cyberface sculpting, UV auto-align, hair tuck & safe .OBJ export for NBA 2K14",
+    "description": "AI single-photo 3D cyberface sculpting, Character Creator sliders, UV auto-align, hair tuck & safe .OBJ export for NBA 2K14",
     "category": "Mesh",
 }
 
@@ -125,6 +125,19 @@ class NBA2K14SculptProperties(bpy.types.PropertyGroup):
         description="Hide 3D hair cards while sculpting (safe — deletes zero vertices)",
         default=False,
         update=_on_visibility_toggle,
+    )
+    cc_category: EnumProperty(
+        name="Section",
+        description="Filter Character Creator facial sliders by region",
+        items=[
+            ("ALL", "All", "Show all 18 Character Creator facial sliders"),
+            ("EYES", "Eyes", "Eye height, spacing, size & brow ridge"),
+            ("NOSE", "Nose", "Nose bridge (Asian/Tangos), tip, width, length & tilt"),
+            ("MOUTH", "Mouth", "Mouth height, width & lip fullness"),
+            ("CHEEKS", "Cheeks", "Gaunt/Chubby cheeks, high cheekbones & jaw width"),
+            ("SHAPE", "Shape", "Round/Oval face shape, chin length & chin depth"),
+        ],
+        default="ALL",
     )
     last_result_msg: StringProperty(
         name="Last Result",
